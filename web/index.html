@@ -1,0 +1,396 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>登高作业监管网页端</title>
+  <style>
+    body { font-family: Arial, sans-serif; margin: 24px; background: #f7f8fa; }
+    .card { background: #fff; border-radius: 10px; padding: 16px; margin-bottom: 16px; box-shadow: 0 1px 4px rgba(0,0,0,.08); }
+    .hidden { display: none; }
+    button { margin-right: 8px; }
+    table { width: 100%; border-collapse: collapse; }
+    th, td { border-bottom: 1px solid #eee; padding: 8px; text-align: left; }
+  </style>
+</head>
+<body>
+  <h1>登高作业监管网页端（原型）</h1>
+
+  <div class="card" id="loginCard">
+    <h3>登录</h3>
+    <p>选择角色快速登录（演示模式）或使用账号密码登录</p>
+    <button onclick="login('SUPER_ADMIN')">超级管理员</button>
+    <button onclick="login('ADMIN')">管理员（班组A）</button>
+    <button onclick="login('USER')">普通用户</button>
+    <div style="margin-top: 12px;">
+      <input id="account" placeholder="账号" />
+      <input id="password" type="password" placeholder="密码" />
+      <button onclick="loginByPassword()">账号登录</button>
+    </div>
+  </div>
+
+  <div class="card hidden" id="toolbar">
+    <b>当前角色：</b><span id="roleText"></span>
+    <button onclick="logout()">退出</button>
+  </div>
+
+  <div class="card hidden" id="superAdminPanel">
+    <h3>超级管理员：用户与权限管理</h3>
+    <div style="margin-bottom: 8px;">
+      <input id="userKeyword" placeholder="账号关键字" />
+      <select id="userRoleFilter">
+        <option value="">全部角色</option>
+        <option value="SUPER_ADMIN">SUPER_ADMIN</option>
+        <option value="ADMIN">ADMIN</option>
+        <option value="USER">USER</option>
+      </select>
+      <select id="userStatusFilter">
+        <option value="">全部状态</option>
+        <option value="ACTIVE">ACTIVE</option>
+        <option value="DISABLED">DISABLED</option>
+      </select>
+      <button onclick="loadUsers()">筛选用户</button>
+    </div>
+    <table>
+      <thead><tr><th>ID</th><th>用户</th><th>班组</th><th>角色</th><th>状态</th><th>操作</th></tr></thead>
+      <tbody id="userTable"></tbody>
+    </table>
+    <div style="margin-top: 10px;">
+      <h4>创建用户</h4>
+      <input id="newAccount" placeholder="账号(4-32位字母数字下划线)" />
+      <input id="newPassword" type="password" placeholder="密码(>=6位)" />
+      <input id="newName" placeholder="姓名" />
+      <input id="newMobile" placeholder="手机号" />
+      <input id="newTeamId" type="number" placeholder="班组ID" />
+      <select id="newRole">
+        <option value="USER">USER</option>
+        <option value="ADMIN">ADMIN</option>
+        <option value="SUPER_ADMIN">SUPER_ADMIN</option>
+      </select>
+      <button onclick="createUser()">创建</button>
+    </div>
+    <h4 style="margin-top: 16px;">审计日志</h4>
+    <button onclick="queryAuditLogs()">刷新审计日志</button>
+    <table>
+      <thead><tr><th>ID</th><th>动作</th><th>操作人</th><th>目标</th><th>时间</th></tr></thead>
+      <tbody id="auditTable"></tbody>
+    </table>
+    <h4 style="margin-top: 16px;">云端接口设置</h4>
+    <label>模式:
+      <select id="aiMode">
+        <option value="local">local</option>
+        <option value="cloud">cloud</option>
+      </select>
+    </label>
+    <label>云端地址:<input id="qwenApiBase" placeholder="https://..." /></label>
+    <label>API Key:<input id="qwenApiKey" placeholder="sk-..." /></label>
+    <label>模型:<input id="qwenModel" value="qwen-vl-max" /></label>
+    <button onclick="loadSettings()">读取设置</button>
+    <button onclick="saveSettings()">保存设置</button>
+  </div>
+
+  <div class="card hidden" id="adminPanel">
+    <h3>管理员：班组作业查看 / 编辑 / 导出</h3>
+    <label>开始：<input type="datetime-local" id="startAt"></label>
+    <label>结束：<input type="datetime-local" id="endAt"></label>
+    <button onclick="queryAdminRange()">查询</button>
+    <button onclick="exportAdminCsv()">导出报表</button>
+    <button onclick="exportAdminPhotos()">导出照片</button>
+    <button onclick="uploadDemoPhoto()">上传示例照片</button>
+    <button onclick="analyzeDemoPhoto()">触发示例AI分析</button>
+    <button onclick="enqueueAiTask()">提交AI任务</button>
+    <button onclick="processAiTask()">处理一个AI任务</button>
+    <button onclick="loadAlerts()">查看告警</button>
+    <table>
+      <thead><tr><th>作业票</th><th>班组</th><th>状态</th><th>开始时间</th></tr></thead>
+      <tbody id="adminPermitTable"></tbody>
+    </table>
+    <table>
+      <thead><tr><th>ID</th><th>级别</th><th>内容</th><th>状态</th></tr></thead>
+      <tbody id="alertTable"></tbody>
+    </table>
+  </div>
+
+  <div class="card hidden" id="userPanel">
+    <h3>普通用户：查看当前全公司进行中作业</h3>
+    <button onclick="queryOngoing()">刷新</button>
+    <table>
+      <thead><tr><th>作业票</th><th>班组</th><th>地点</th><th>状态</th></tr></thead>
+      <tbody id="ongoingTable"></tbody>
+    </table>
+  </div>
+
+<script>
+const API_BASE = '';
+const demoUsers = [
+  {name:'张三', team:'班组A', role:'ADMIN'},
+  {name:'李四', team:'班组B', role:'USER'},
+  {name:'王主管', team:'总部', role:'SUPER_ADMIN'}
+];
+
+const demoPermits = [
+  {permit_no:'DG-001', team:'班组A', team_id:1, site:'1号塔', status:'IN_PROGRESS', start:'2026-03-30 08:00:00'},
+  {permit_no:'DG-002', team:'班组A', team_id:1, site:'2号塔', status:'CLOSED', start:'2026-03-29 09:00:00'},
+  {permit_no:'DG-003', team:'班组B', team_id:2, site:'3号塔', status:'IN_PROGRESS', start:'2026-03-30 10:00:00'}
+];
+
+let session = null;
+let authToken = '';
+
+function login(role){
+  session = { role, team_id: role === 'ADMIN' ? 1 : null };
+  document.getElementById('loginCard').classList.add('hidden');
+  document.getElementById('toolbar').classList.remove('hidden');
+  document.getElementById('roleText').innerText = role;
+  render();
+}
+
+function logout(){ location.reload(); }
+
+function loginByPassword(){
+  const account = document.getElementById('account').value;
+  const password = document.getElementById('password').value;
+  fetch(`${API_BASE}/api/auth/login`, {
+    method: 'POST',
+    headers: {'Content-Type':'application/json'},
+    body: JSON.stringify({account, password})
+  }).then(r => {
+    if(!r.ok) throw new Error('login failed');
+    return r.json();
+  }).then(data => {
+    authToken = data.token;
+    session = { role: data.role, team_id: data.role === 'ADMIN' ? 1 : null };
+    document.getElementById('loginCard').classList.add('hidden');
+    document.getElementById('toolbar').classList.remove('hidden');
+    document.getElementById('roleText').innerText = `${data.role} (${data.account})`;
+    render();
+  }).catch(() => alert('登录失败，请检查账号密码'));
+}
+
+function render(){
+  const superPanel = document.getElementById('superAdminPanel');
+  const adminPanel = document.getElementById('adminPanel');
+  const userPanel = document.getElementById('userPanel');
+  superPanel.classList.toggle('hidden', session.role !== 'SUPER_ADMIN');
+  adminPanel.classList.toggle('hidden', session.role !== 'ADMIN');
+  userPanel.classList.toggle('hidden', session.role === 'SUPER_ADMIN');
+
+  if(session.role === 'SUPER_ADMIN'){
+    loadUsers();
+    loadSettings();
+  }
+  if(session.role === 'ADMIN') queryAdminRange();
+  if(session.role === 'USER') queryOngoing();
+}
+
+function loadUsers(){
+  const keyword = document.getElementById('userKeyword')?.value || '';
+  const filterRole = document.getElementById('userRoleFilter')?.value || '';
+  const status = document.getElementById('userStatusFilter')?.value || '';
+  const url = `${API_BASE}/api/web/users?role=SUPER_ADMIN&keyword=${encodeURIComponent(keyword)}&filter_role=${encodeURIComponent(filterRole)}&status=${encodeURIComponent(status)}&limit=50&offset=0`;
+  fetch(url).then(r => r.json()).then(data => {
+    const rows = (Array.isArray(data) ? data : []).map(u =>
+      `<tr>
+        <td>${u.id}</td>
+        <td>${u.account}</td>
+        <td>${u.team_id ?? '-'}</td>
+        <td>${u.role}</td>
+        <td>${u.status || 'ACTIVE'}</td>
+        <td>
+          <button onclick="toggleUserStatus(${u.id}, '${u.role}', ${u.team_id ?? 'null'}, '${u.status || 'ACTIVE'}')">${u.status === 'DISABLED' ? '启用' : '禁用'}</button>
+          <button onclick="resetUserPassword(${u.id})">重置密码</button>
+        </td>
+      </tr>`).join('');
+    document.getElementById('userTable').innerHTML = rows || '<tr><td colspan="6">暂无数据</td></tr>';
+  }).catch(() => {
+    document.getElementById('userTable').innerHTML = demoUsers.map((u, idx) =>
+      `<tr><td>${idx+1}</td><td>${u.name}</td><td>${u.team}</td><td>${u.role}</td><td>ACTIVE</td><td>-</td></tr>`).join('');
+  });
+}
+
+function createUser(){
+  const account = document.getElementById('newAccount').value.trim();
+  const password = document.getElementById('newPassword').value.trim();
+  const name = document.getElementById('newName').value.trim();
+  const mobile = document.getElementById('newMobile').value.trim();
+  const teamVal = document.getElementById('newTeamId').value.trim();
+  const role = document.getElementById('newRole').value;
+  const team_id = teamVal === '' ? null : Number(teamVal);
+  fetch(`${API_BASE}/api/web/users?operator_role=SUPER_ADMIN`, {
+    method:'POST',
+    headers:{'Content-Type':'application/json'},
+    body: JSON.stringify({account, password, name, mobile, role, team_id})
+  }).then(r => r.json()).then(data => {
+    if(data.detail) throw new Error(data.detail);
+    alert('创建成功');
+    loadUsers();
+  }).catch(err => alert(`创建失败: ${err.message}`));
+}
+
+function toggleUserStatus(id, role, team_id, status){
+  const nextStatus = status === 'DISABLED' ? 'ACTIVE' : 'DISABLED';
+  fetch(`${API_BASE}/api/web/users/${id}?operator_role=SUPER_ADMIN`, {
+    method:'PUT',
+    headers:{'Content-Type':'application/json'},
+    body: JSON.stringify({role, team_id, status: nextStatus})
+  }).then(r => r.json()).then(data => {
+    if(data.detail) throw new Error(data.detail);
+    loadUsers();
+  }).catch(err => alert(`更新失败: ${err.message}`));
+}
+
+function resetUserPassword(id){
+  const pwd = prompt('输入新密码（至少6位）');
+  if(!pwd) return;
+  fetch(`${API_BASE}/api/web/users/${id}/reset-password?operator_role=SUPER_ADMIN`, {
+    method:'POST',
+    headers:{'Content-Type':'application/json'},
+    body: JSON.stringify({new_password: pwd})
+  }).then(r => r.json()).then(data => {
+    if(data.detail) throw new Error(data.detail);
+    alert('密码重置成功');
+  }).catch(err => alert(`重置失败: ${err.message}`));
+}
+
+function queryAdminRange(){
+  const startRaw = document.getElementById('startAt').value;
+  const endRaw = document.getElementById('endAt').value;
+  const start = startRaw ? startRaw.replace('T', ' ') + ':00' : '';
+  const end = endRaw ? endRaw.replace('T', ' ') + ':00' : '';
+  const url = `${API_BASE}/api/web/permits?role=ADMIN&team_id=${session.team_id}&start_at=${encodeURIComponent(start)}&end_at=${encodeURIComponent(end)}`;
+  fetch(url).then(r => r.json()).then(data => {
+    const rows = (Array.isArray(data) ? data : demoPermits.filter(p => p.team_id === session.team_id))
+      .map(p => `<tr><td>${p.permit_no}</td><td>${p.team || '班组'+p.team_id}</td><td>${p.status}</td><td>${p.start || p.start_time || ''}</td></tr>`).join('');
+    document.getElementById('adminPermitTable').innerHTML = rows;
+  }).catch(() => {
+    const rows = demoPermits.filter(p => p.team_id === session.team_id)
+      .map(p => `<tr><td>${p.permit_no}</td><td>${p.team}</td><td>${p.status}</td><td>${p.start}</td></tr>`).join('');
+    document.getElementById('adminPermitTable').innerHTML = rows;
+  });
+}
+
+function queryOngoing(){
+  fetch(`${API_BASE}/api/web/ongoing`).then(r => r.json()).then(data => {
+    const rows = (Array.isArray(data) ? data : demoPermits.filter(p => p.status === 'IN_PROGRESS'))
+      .map(p => `<tr><td>${p.permit_no}</td><td>${p.team || '班组'+p.team_id}</td><td>${p.site || '-'}</td><td>${p.status}</td></tr>`).join('');
+    document.getElementById('ongoingTable').innerHTML = rows;
+  }).catch(() => {
+    const rows = demoPermits.filter(p => p.status === 'IN_PROGRESS')
+      .map(p => `<tr><td>${p.permit_no}</td><td>${p.team}</td><td>${p.site}</td><td>${p.status}</td></tr>`).join('');
+    document.getElementById('ongoingTable').innerHTML = rows;
+  });
+}
+
+function exportAdminCsv(){
+  fetch(`${API_BASE}/api/web/export/report?role=ADMIN&team_id=${session.team_id}`)
+    .then(r => r.json()).then(data => alert(data.message || '导出请求已提交'));
+}
+
+function exportAdminPhotos(){
+  fetch(`${API_BASE}/api/web/export/photos?role=ADMIN&team_id=${session.team_id}`)
+    .then(r => r.json()).then(data => alert(data.message || '导出请求已提交'));
+}
+
+function uploadDemoPhoto(){
+  // 1x1 png base64
+  const base64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO7Z2i0AAAAASUVORK5CYII=';
+  fetch(`${API_BASE}/api/photos/upload?operator_role=ADMIN`, {
+    method: 'POST',
+    headers: {'Content-Type':'application/json'},
+    body: JSON.stringify({
+      permit_id: 1,
+      phase: 'PROCESS',
+      filename: `demo_${Date.now()}.png`,
+      content_base64: base64
+    })
+  }).then(r => r.json()).then(data => {
+    if(data.detail) throw new Error(data.detail);
+    alert(`上传成功: ${data.file_path}`);
+    window.lastPhotoPath = data.file_path;
+    window.lastPhotoId = data.id;
+  }).catch(err => alert(`上传失败: ${err.message}`));
+}
+
+function analyzeDemoPhoto(){
+  const photoId = window.lastPhotoId || 1;
+  const filePath = window.lastPhotoPath || '/tmp/normal.jpg';
+  fetch(`${API_BASE}/api/ai/analyze-photo?role=ADMIN`, {
+    method: 'POST',
+    headers: {'Content-Type':'application/json'},
+    body: JSON.stringify({photo_id: photoId, file_path: filePath, phase: 'PROCESS'})
+  }).then(r => r.json()).then(data => {
+    if(data.detail) throw new Error(data.detail);
+    alert(`AI分析结果: ${data.risk_level} - ${data.report_text}`);
+  }).catch(err => alert(`分析失败: ${err.message}`));
+}
+
+function enqueueAiTask(){
+  const photoId = window.lastPhotoId || 1;
+  const filePath = window.lastPhotoPath || '/tmp/normal.jpg';
+  fetch(`${API_BASE}/api/ai/tasks?role=ADMIN`, {
+    method: 'POST',
+    headers: {'Content-Type':'application/json'},
+    body: JSON.stringify({photo_id: photoId, file_path: filePath, phase: 'PROCESS'})
+  }).then(r => r.json()).then(data => {
+    if(data.detail) throw new Error(data.detail);
+    alert(`任务已提交: ${data.id}`);
+  }).catch(err => alert(`提交失败: ${err.message}`));
+}
+
+function processAiTask(){
+  fetch(`${API_BASE}/api/ai/tasks/process-one?role=ADMIN`, {method:'POST'})
+    .then(r => r.json()).then(data => {
+      if(data.detail) throw new Error(data.detail);
+      alert(data.message || '处理完成');
+    }).catch(err => alert(`处理失败: ${err.message}`));
+}
+
+function loadAlerts(){
+  fetch(`${API_BASE}/api/alerts?role=ADMIN&unread_only=false&limit=20`).then(r => r.json()).then(data => {
+    const rows = (Array.isArray(data) ? data : []).map(a =>
+      `<tr><td>${a.id}</td><td>${a.level}</td><td>${a.content}</td><td>${a.is_read ? '已读':'未读'}</td></tr>`
+    ).join('');
+    document.getElementById('alertTable').innerHTML = rows;
+  }).catch(() => {
+    document.getElementById('alertTable').innerHTML = '<tr><td colspan=\"4\">暂无告警</td></tr>';
+  });
+}
+
+function queryAuditLogs(){
+  fetch(`${API_BASE}/api/web/audit-logs?role=SUPER_ADMIN&limit=20`).then(r => r.json()).then(data => {
+    const rows = (Array.isArray(data) ? data : []).map(x =>
+      `<tr><td>${x.id}</td><td>${x.action}</td><td>${x.operator}</td><td>${x.target}</td><td>${x.created_at}</td></tr>`).join('');
+    document.getElementById('auditTable').innerHTML = rows;
+  }).catch(() => {
+    document.getElementById('auditTable').innerHTML = '<tr><td colspan=\"5\">暂无数据</td></tr>';
+  });
+}
+
+function loadSettings(){
+  fetch(`${API_BASE}/api/web/settings?role=SUPER_ADMIN`).then(r => r.json()).then(s => {
+    if(s.detail) throw new Error(s.detail);
+    document.getElementById('aiMode').value = s.ai_mode || 'local';
+    document.getElementById('qwenApiBase').value = s.qwen_api_base || '';
+    document.getElementById('qwenApiKey').value = s.qwen_api_key || '';
+    document.getElementById('qwenModel').value = s.qwen_model || 'qwen-vl-max';
+  }).catch(() => {});
+}
+
+function saveSettings(){
+  fetch(`${API_BASE}/api/web/settings?role=SUPER_ADMIN`, {
+    method: 'PUT',
+    headers: {'Content-Type':'application/json'},
+    body: JSON.stringify({
+      ai_mode: document.getElementById('aiMode').value,
+      qwen_api_base: document.getElementById('qwenApiBase').value,
+      qwen_api_key: document.getElementById('qwenApiKey').value,
+      qwen_model: document.getElementById('qwenModel').value
+    })
+  }).then(r => r.json()).then(data => {
+    if(data.detail) throw new Error(data.detail);
+    alert('设置已保存');
+  }).catch(err => alert(`保存失败: ${err.message}`));
+}
+</script>
+</body>
+</html>
